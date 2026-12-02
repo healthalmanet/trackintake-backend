@@ -42,11 +42,6 @@ def check_patient_ai_diet_access(patient):
             "Patient does not have an active subscription."
         )
 
-    if subscription.plan.price == 0:
-        raise PermissionDenied(
-            "Patient does not have an active subscription."
-        )
-
     if not subscription.plan.ai_diet_allowed:
         raise PermissionDenied(
             f"AI Diet is not included in the patient's "
@@ -80,11 +75,15 @@ def consume_consultation(user, consult_type: str):
         raise PermissionDenied("Subscription expired.")
 
     if consult_type == "expert":
+        if subscription.plan.expert_consults == 0 and subscription.plan.appointment_allowed:
+            return subscription  # 0 = Unlimited consultations
         if subscription.remaining_expert <= 0:
             raise PermissionDenied("No expert consultations left.")
         subscription.remaining_expert -= 1
 
     elif consult_type == "inhouse":
+        if subscription.plan.inhouse_consults == 0 and subscription.plan.appointment_allowed:
+            return subscription  # 0 = Unlimited consultations
         if subscription.remaining_inhouse <= 0:
             raise PermissionDenied("No in-house consultations left.")
         subscription.remaining_inhouse -= 1
