@@ -159,6 +159,13 @@ def calculate_target_nutrients(profile_or_user_or_dict, current_date=None) -> di
             "is_pregnant": getattr(p, "is_pregnant", False),
             "is_breastfeeding": getattr(p, "is_breastfeeding", False),
             "current_trimester": getattr(p, "current_trimester", None),
+            "is_diabetic": getattr(p, "is_diabetic", False),
+            "is_hypertensive": getattr(p, "is_hypertensive", False),
+            "has_heart_condition": getattr(p, "has_heart_condition", False),
+            "has_thyroid_disorder": getattr(p, "has_thyroid_disorder", False),
+            "has_arthritis": getattr(p, "has_arthritis", False),
+            "has_gastric_issues": getattr(p, "has_gastric_issues", False),
+            "other_chronic_condition": getattr(p, "other_chronic_condition", ""),
         }
     elif isinstance(profile_or_user_or_dict, UserProfile):
         p = profile_or_user_or_dict
@@ -172,6 +179,13 @@ def calculate_target_nutrients(profile_or_user_or_dict, current_date=None) -> di
             "is_pregnant": getattr(p, "is_pregnant", False),
             "is_breastfeeding": getattr(p, "is_breastfeeding", False),
             "current_trimester": getattr(p, "current_trimester", None),
+            "is_diabetic": getattr(p, "is_diabetic", False),
+            "is_hypertensive": getattr(p, "is_hypertensive", False),
+            "has_heart_condition": getattr(p, "has_heart_condition", False),
+            "has_thyroid_disorder": getattr(p, "has_thyroid_disorder", False),
+            "has_arthritis": getattr(p, "has_arthritis", False),
+            "has_gastric_issues": getattr(p, "has_gastric_issues", False),
+            "other_chronic_condition": getattr(p, "other_chronic_condition", ""),
         }
     else:
         try:
@@ -186,6 +200,13 @@ def calculate_target_nutrients(profile_or_user_or_dict, current_date=None) -> di
                 "is_pregnant": getattr(p, "is_pregnant", False),
                 "is_breastfeeding": getattr(p, "is_breastfeeding", False),
                 "current_trimester": getattr(p, "current_trimester", None),
+                "is_diabetic": getattr(p, "is_diabetic", False),
+                "is_hypertensive": getattr(p, "is_hypertensive", False),
+                "has_heart_condition": getattr(p, "has_heart_condition", False),
+                "has_thyroid_disorder": getattr(p, "has_thyroid_disorder", False),
+                "has_arthritis": getattr(p, "has_arthritis", False),
+                "has_gastric_issues": getattr(p, "has_gastric_issues", False),
+                "other_chronic_condition": getattr(p, "other_chronic_condition", ""),
             }
         except Exception:
             profile_dict = {}
@@ -251,20 +272,21 @@ def calculate_target_nutrients(profile_or_user_or_dict, current_date=None) -> di
 
     # 3. Goal Adjustment
     goal_clean = goal.lower()
+    is_female = gender != "male"
     if "gain" in goal_clean:
         # Standard +15% calorie surplus for lean gain
         recommended_calories = maintenance_calories * 1.15
         target_weight = weight + 5.0
     elif "lose" in goal_clean:
-        # Standard -20% calorie deficit for healthy fat loss
-        recommended_calories = maintenance_calories * 0.80
-        target_weight = weight - 5.0
+        # Standard -20% calorie deficit for healthy fat loss (with safe clinical floor)
+        cal_floor = 1200.0 if is_female else 1400.0
+        recommended_calories = max(cal_floor, maintenance_calories * 0.80)
+        target_weight = max(40.0, weight - 5.0)
     else:
         recommended_calories = maintenance_calories
         target_weight = weight
 
     # 4. Pregnancy & Lactation Adjustments (ACOG / Clinical Standards)
-    is_female = gender != "male"
     if is_female:
         if is_pregnant:
             if current_trimester == 2:
@@ -276,18 +298,37 @@ def calculate_target_nutrients(profile_or_user_or_dict, current_date=None) -> di
 
     recommended_calories = round(recommended_calories)
 
-    # 5. Macronutrients Breakdown
-    protein_g = round(weight * 1.8)
+    # 5. Macronutrients Breakdown (Realistic Clinical Standards)
+    is_diabetic = bool(profile_dict.get("is_diabetic", False))
+    is_hypertensive = bool(profile_dict.get("is_hypertensive", False))
+    has_heart = bool(profile_dict.get("has_heart_condition", False))
+    is_sugar_goal = is_diabetic or ("sugar" in goal_clean) or ("diabet" in goal_clean) or ("pcos" in goal_clean)
+    is_cardiac_bp = is_hypertensive or has_heart or ("pressure" in goal_clean) or ("bp" in goal_clean) or ("heart" in goal_clean) or ("cholest" in goal_clean)
+    is_gut_goal = bool(profile_dict.get("has_gastric_issues", False)) or ("gut" in goal_clean) or ("digest" in goal_clean)
+
+    if "extra" in act_clean or "very" in act_clean or "gain" in goal_clean:
+        protein_per_kg = 1.2
+    elif "mod" in act_clean or "lose" in goal_clean:
+        protein_per_kg = 1.0
+    else:
+        # Sedentary / Lightly Active / Maintain / Clinical Wellness (RDA ~0.85 g/kg)
+        protein_per_kg = 0.85
+
+    protein_g = round(weight * protein_per_kg)
     if is_female and (is_pregnant or is_breastfeeding):
         protein_g = max(protein_g, round(weight * 1.1) + 25)
 
-    fats_g = round(weight * 0.8)
+    fat_ratio = 0.22 if is_cardiac_bp else 0.25
+    fats_g = round((recommended_calories * fat_ratio) / 9)
     protein_calories = protein_g * 4
     fats_calories = fats_g * 9
     carbs_calories = recommended_calories - (protein_calories + fats_calories)
     carbs_g = round(carbs_calories / 4) if carbs_calories > 0 else 0
-    sugar_g = round((recommended_calories * 0.1) / 4)
-    fiber_g = round((recommended_calories / 1000) * 14)
+
+    sugar_ratio = 0.05 if is_sugar_goal else 0.075
+    sugar_g = round((recommended_calories * sugar_ratio) / 4)
+    base_fiber = round((recommended_calories / 1000) * 14)
+    fiber_g = max(25, base_fiber) if (is_sugar_goal or is_cardiac_bp or is_gut_goal) else base_fiber
 
     # 6. Hydration Target
     base_water_ml = weight * 35

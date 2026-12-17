@@ -703,8 +703,30 @@ class VerifyPaymentView(APIView):
                     "remaining_expert": new_sub.remaining_expert
                 })
 
+        # ✅ 1.5. Nutritionist Care Package purchase
+        if notes.get("type") == "nutritionist_package" or (payment and payment.package_purchase_id):
+            from nutritionist.models import NutritionistPackagePurchase
+            from nutritionist.utils import complete_package_purchase, get_patient_facing_nutritionist_name
+
+            purchase = None
+            if payment and payment.package_purchase_id:
+                purchase = NutritionistPackagePurchase.objects.filter(id=payment.package_purchase_id).first()
+            if not purchase:
+                purchase = NutritionistPackagePurchase.objects.filter(razorpay_order_id=order_id).first()
+            if not purchase:
+                return Response({"error": "Package purchase record not found"}, status=404)
+
+            locked, _ = complete_package_purchase(purchase, razorpay_payment_id=payment_id)
+            return Response({
+                "status": "ok",
+                "type": "nutritionist_package",
+                "purchase_id": locked.id,
+                "package_title": locked.package_title,
+                "nutritionist_name": get_patient_facing_nutritionist_name(locked.nutritionist),
+            })
+
         # ✅ 2. Normal plan payment
-        if payment and payment.user:
+        if payment and payment.user and payment.plan:
             from .services import activate_plan_for_user
             activate_plan_for_user(user=payment.user, plan=payment.plan)
 
@@ -828,15 +850,31 @@ class BillingHistoryView(APIView):
         payments = (
             Payment.objects
             .filter(user=request.user)
-            .select_related("plan")
+            .select_related("plan", "package_purchase", "package_purchase__nutritionist", "package_purchase__nutritionist__nutritionist_profile")
             .order_by("-created_at")
         )
+        from nutritionist.utils import get_patient_facing_nutritionist_name
+
         data = []
         for p in payments:
             ptype = getattr(p, "payment_type", None)
-            is_consult = (ptype == "consultation_fee") or (p.plan and p.amount < p.plan.price)
+            is_package = (ptype == "package") or bool(p.package_purchase_id)
+            is_consult = (not is_package) and (
+                (ptype == "consultation_fee") or (p.plan and p.amount < p.plan.price)
+            )
 
-            if is_consult:
+            extra = {}
+            if is_package and p.package_purchase:
+                pkg_pur = p.package_purchase
+                nutri_label = get_patient_facing_nutritionist_name(pkg_pur.nutritionist)
+                plan_name = f"{pkg_pur.package_title} ({nutri_label})"
+                plan_type = "package"
+                extra["nutritionist_name"] = nutri_label
+                extra["duration_days"] = pkg_pur.package_duration_days
+            elif is_package:
+                plan_name = "Nutritionist Care Package"
+                plan_type = "package"
+            elif is_consult:
                 plan_name = "Single Consultation Fee"
                 plan_type = "consultation"
             else:
@@ -847,11 +885,12 @@ class BillingHistoryView(APIView):
                 "id": p.id,
                 "plan_name": plan_name,
                 "plan_type": plan_type,
-                "payment_type": ptype or ("consultation_fee" if is_consult else "subscription"),
+                "payment_type": "package" if is_package else ("consultation_fee" if is_consult else (ptype or "subscription")),
                 "amount": p.amount,
                 "status": p.status,
                 "razorpay_order_id": p.razorpay_order_id,
                 "razorpay_payment_id": p.razorpay_payment_id,
                 "created_at": p.created_at,
+                **extra,
             })
         return Response(data)

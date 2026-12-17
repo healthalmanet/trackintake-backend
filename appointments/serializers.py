@@ -67,6 +67,23 @@ class AvailabilitySlotSerializer(serializers.ModelSerializer):
             return True
         return profile.offline_payment_required
 
+    def get_nutritionist_name(self, obj):
+        request = self.context.get("request")
+        viewer_role = getattr(getattr(request, "user", None), "role", None) if request else None
+        if viewer_role == "user":
+            from nutritionist.utils import get_patient_facing_nutritionist_name
+            return get_patient_facing_nutritionist_name(obj.nutritionist)
+        return getattr(obj.nutritionist, "full_name", "") or getattr(obj.nutritionist, "email", "") or "Nutritionist"
+
+    def get_nutritionist_email(self, obj):
+        request = self.context.get("request")
+        viewer_role = getattr(getattr(request, "user", None), "role", None) if request else None
+        if viewer_role == "user":
+            from nutritionist.utils import is_inhouse_nutritionist
+            if is_inhouse_nutritionist(obj.nutritionist):
+                return ""
+        return getattr(obj.nutritionist, "email", "") or ""
+
     def get_offline_location(self, obj):
         profile = self._get_profile(obj)
         return profile.offline_location if profile else ""
@@ -308,8 +325,9 @@ class AppointmentCreateSerializer(serializers.Serializer):
                         ).total_seconds() / 60
                     )
 
+                    from nutritionist.utils import get_patient_facing_nutritionist_name
                     patient_name = getattr(user, "full_name", "") or getattr(user, "email", "Patient")
-                    nutritionist_name = getattr(nutritionist, "full_name", "") or "Nutritionist"
+                    nutritionist_name = get_patient_facing_nutritionist_name(nutritionist)
 
                     zoom_response = create_zoom_meeting(
                         topic=f"Consultation: {patient_name} with {nutritionist_name}",
@@ -587,12 +605,8 @@ class NutritionistSlotSerializer(serializers.ModelSerializer):
 
 class AppointmentListSerializer(serializers.ModelSerializer):
     slot = serializers.SerializerMethodField()
-    nutritionist_name = serializers.CharField(
-        source="nutritionist.full_name", read_only=True
-    )
-    nutritionist_email = serializers.CharField(
-        source="nutritionist.email", read_only=True
-    )
+    nutritionist_name = serializers.SerializerMethodField()
+    nutritionist_email = serializers.SerializerMethodField()
     patient_id = serializers.IntegerField(
         source="patient.id", read_only=True
     )
@@ -679,6 +693,23 @@ class AppointmentListSerializer(serializers.ModelSerializer):
                 "price": float(obj.fee_amount or 0),
             }
         return None
+
+    def get_nutritionist_name(self, obj):
+        request = self.context.get("request")
+        viewer_role = getattr(getattr(request, "user", None), "role", None) if request else None
+        if viewer_role == "user":
+            from nutritionist.utils import get_patient_facing_nutritionist_name
+            return get_patient_facing_nutritionist_name(obj.nutritionist)
+        return getattr(obj.nutritionist, "full_name", "") or getattr(obj.nutritionist, "email", "") or "Nutritionist"
+
+    def get_nutritionist_email(self, obj):
+        request = self.context.get("request")
+        viewer_role = getattr(getattr(request, "user", None), "role", None) if request else None
+        if viewer_role == "user":
+            from nutritionist.utils import is_inhouse_nutritionist
+            if is_inhouse_nutritionist(obj.nutritionist):
+                return ""
+        return getattr(obj.nutritionist, "email", "") or ""
 
     def get_offline_location(self, obj):
         profile = getattr(obj.nutritionist, "nutritionist_profile", None)
